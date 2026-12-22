@@ -74,6 +74,8 @@ def immediate_events(raw, base):
             kind = "LOGICAL_IMMEDIATE_MASK" if value is not None else None
         elif word & 0x1f000000 == 0x11000000 and word & (1 << 29) and register == 31:
             value = ((word >> 10) & 0xfff) << (12 if word & (1 << 22) else 0)
+            if not word & (1 << 30):  # CMN compares against the negated immediate
+                value = -value & ((1 << width) - 1)
             kind = "COMPARE_IMMEDIATE"
         previous = (register, width, value) if kind == "MOVE_WIDE_CONSTANT" else None
         if value is not None:
@@ -212,7 +214,7 @@ def cached_symbols(table, string_size, read_string):
         raise ValueError("Invalid cached symbol/string table bounds")
     symbols = []
     for name_offset, symbol_type, section, _, address in struct.iter_unpack("<IBBHQ", table):
-        if not name_offset or symbol_type & 0xe != 0xe:
+        if not name_offset or symbol_type & 0xe0 or symbol_type & 0xe != 0xe:  # 0xe0: debugger stabs
             continue
         if name_offset >= string_size:
             raise ValueError("Cached symbol name outside string pool")

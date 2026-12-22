@@ -223,11 +223,14 @@ def adapt_window_capture(capture, maximum_deadband_ns=40):
     records = capture.get("records")
     if not isinstance(records, list) or len(records) > aux.MAX_RECORDS:
         raise ValueError("Invalid window records")
+    interval, coverage = capture.get("interval", {}), capture.get("coverage", {})
+    if not isinstance(interval, dict) or not isinstance(coverage, dict):
+        raise ValueError("Invalid window interval or coverage declaration")
     result = copy.deepcopy(capture)
     result["raw_window_records"] = result["records"]
     result["records"] = []
     annotations = []
-    previous_end = capture.get("interval", {}).get("start_ns", 0)
+    previous_end = interval.get("start_ns", 0)
     aux.integer(previous_end, "interval start")
     result["loss_intervals"] = copy.deepcopy(capture.get("loss_intervals", []))
     for index, record in enumerate(records):
@@ -256,7 +259,7 @@ def adapt_window_capture(capture, maximum_deadband_ns=40):
         annotations.extend({**item, "window_source_record": index} for item in spans)
         if len(result["records"]) > aux.MAX_RECORDS:
             raise ValueError("Too many normalized window segments")
-    interval_end = capture.get("interval", {}).get("end_ns", previous_end)
+    interval_end = interval.get("end_ns", previous_end)
     aux.integer(interval_end, "interval end", previous_end)
     if interval_end > previous_end:
         result["loss_intervals"].append({"start_ns": previous_end, "end_ns": interval_end,
