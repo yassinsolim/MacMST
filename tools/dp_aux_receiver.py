@@ -382,11 +382,11 @@ def verify_m5p10_replay(destination):
     if len(results) != expected["result_files"] or aggregate != expected["result_hash_aggregate"]:
         raise ValueError("Retained M5P10 numerical/capture/analysis output changed")
     manifest = json.loads((output / "manifest.json").read_bytes())
-    manifest["source_sha256"]["tools/dp_aux_differential.py"] = expected["original_model_source_sha256"]
+    manifest["source_sha256"].update(expected["original_source_sha256"])
     normalized = (json.dumps(manifest, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
     if hashlib.sha256(normalized).hexdigest() != expected["manifest_sha256"]:
-        raise ValueError("M5P10 manifest changed beyond the explicitly extended source file")
-    return {"result_files_identical": len(results), "manifest_identical_except_model_source_hash": True,
+        raise ValueError("M5P10 manifest changed beyond the recorded source files")
+    return {"result_files_identical": len(results), "manifest_identical_except_recorded_source_hashes": True,
             "result_hash_aggregate": aggregate, "hardware_authorized": False}
 
 
