@@ -83,6 +83,16 @@ class BundleTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(schema.TraceFormatError):
                 bundle.safe_path(self.root, path)
 
+    def test_unrepresentable_hashed_path_is_reported_invalid(self):
+        original = json.loads((self.root / "hashes.json").read_text())
+        for name in ("a\0b", "\ud800"):
+            hashes = {**original, "files": {**original["files"], name: "0" * 64}}
+            (self.root / "hashes.json").write_text(json.dumps(hashes), encoding="utf-8")
+            output = io.StringIO()
+            with self.subTest(name=ascii(name)), contextlib.redirect_stdout(output):
+                self.assertEqual(analyze.main([str(self.root)]), 2)
+                self.assertEqual(json.loads(output.getvalue())["validation_status"], "INVALID")
+
     def test_symlink_input_rejected(self):
         path = self.root / "records.jsonl"
         target = pathlib.Path(self.directory.name) / "outside.jsonl"
