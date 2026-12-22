@@ -172,6 +172,65 @@ class MstTests(unittest.TestCase):
         for opcode in (0x24, 0x25):
             self.assertEqual(mst.decode_body(bytes([opcode, 0x20]), "down_request")["port"], 2)
 
+    def test_crc_published_vectors(self):
+        # CRC-8/DVB-S2 catalogue check value, and a root LINK_ADDRESS request framed by hand.
+        self.assertEqual(mst.crc(b"123456789", 8, 0xd5), 0xbc)
+        decoded = mst.decode_chunk(bytes.fromhex("1002cb01d5"), "down_request", "none")
+        self.assertTrue(decoded["header_crc_ok"] and decoded["body_crc_ok"])
+
+    def test_resource_status_notification(self):
+        raw = b"\x13\x21" + bytes(range(16)) + b"\xff\xfe"
+        body = mst.decode_body(raw, "up_request")
+        self.assertFalse(body["malformed"] or body["unknown"])
+        self.assertEqual((body["port"], body["fec_capable"], body["branch_guid"], body["available_pbn"]),
+                         (2, True, bytes(range(16)).hex(), 0xfffe))
+        self.assertTrue(mst.decode_body(raw[:-1], "up_request")["truncated"])
+
+    def test_stream_encryption_status(self):
+        request = mst.decode_body(bytes.fromhex("3805" "01020304050607" "2d"), "down_request")
+        self.assertEqual((request["stream_id"], request["client_id"], request["event_behavior_raw"], request["malformed"]),
+                         (5, "01020304050607", 0x2d, False))
+        reply = mst.decode_body(bytes.fromhex("3898b005"), "down_reply")
+        self.assertEqual((reply["stream_state"], reply["repeater_present"], reply["encryption_enabled"],
+                          reply["auth_completed"], reply["sink_type_raw"], reply["cp_type_raw"],
+                          reply["reply_signed"], reply["stream_id"]), (2, False, True, True, 5, 2, False, 5))
+        self.assertTrue(mst.decode_body(bytes.fromhex("3898b0"), "down_reply")["truncated"])
+
+    def test_remote_i2c_write_reply_port(self):
+        body = mst.decode_body(b"\x23\x02", "down_reply")
+        self.assertEqual((body["port"], body["malformed"]), (2, False))
+        self.assertTrue(mst.decode_body(b"\x23", "down_reply")["truncated"])
+
+    def test_every_truncation_of_link_address_is_rejected(self):
+        raw = link_reply(15)
+        self.assertFalse(mst.decode_body(raw, "down_reply")["malformed"])
+        for size in range(len(raw)):
+            self.assertTrue(mst.decode_body(raw[:size], "down_reply")["truncated"], size)
+        self.assertTrue(mst.decode_body(raw + b"\x00", "down_reply")["malformed"])
+
+    def test_header_sizes_for_every_link_count(self):
+        for lct in range(1, 16):
+            header = bytearray([lct << 4]) + bytes([0x12] * (lct // 2)) + b"\x02\xc0"
+            header[-1] |= mst.crc(header, 4, 0x13, len(header) * 8 - 4)
+            raw = bytes(header) + b"\x01\xd5"
+            decoded = mst.decode_chunk(raw, "down_request", "none")
+            self.assertEqual((decoded["lct"], decoded["rad"], decoded["raw_body"], decoded["malformed"]),
+                             (lct, "12" * (lct // 2), "01", False))
+            for size in range(len(raw)):
+                self.assertTrue(mst.decode_chunk(raw[:size], "down_request", "none")["truncated"])
+
+    def test_chunk_limit_is_48_bytes_including_header(self):
+        for size, malformed in ((44, False), (45, True)):
+            self.assertEqual(mst.decode_chunk(chunk(bytes(size)), "down_request", "none")["malformed"], malformed)
+
+    def test_pbn_word_boundaries(self):
+        for pbn in (0, 1, 0xff, 0x100, 0xffff):
+            raw = pbn.to_bytes(2, "big")
+            self.assertEqual(mst.decode_body(b"\x11\x10\x7f" + raw, "down_reply")["pbn"], pbn)
+            body = mst.decode_body(b"\x10\x10" + raw + raw, "down_reply")
+            self.assertEqual((body["full_pbn"], body["available_pbn"]), (pbn, pbn))
+        self.assertTrue(mst.decode_body(b"\x11\x10\x80\x00\x01", "down_reply")["malformed"])
+
     def test_crc_failure(self):
         raw = bytearray(chunk(b"\x01"))
         raw[-1] ^= 1
@@ -595,6 +654,109 @@ class WireIntegrityTests(unittest.TestCase):
     def test_incomplete_capture_no_empty_negative(self):
         value = synthetic.scenario("C"); value["records"] = []
         self.assertEqual(wire.analyze(value)["analysis"]["gates"]["W1.2"]["result"], "MST_ENABLE_UNRESOLVED")
+
+    def test_deep_json_is_a_clean_cli_error(self):
+        value = json.dumps(synthetic.scenario("C"))
+        accepted, rejected = (value.replace('"records": [{', '"records": [{"vendor": ' + "[" * depth + "]" * depth + ", ", 1)
+                              for depth in (40, 500))
+        aux.parse_capture(accepted.encode())
+        tools = pathlib.Path(__file__).resolve().parents[1] / "tools"
+        with tempfile.TemporaryDirectory() as temporary:
+            source = pathlib.Path(temporary).resolve() / "deep.json"
+            source.write_text(rejected, encoding="ascii")
+            for tool in ("dp_aux_decode.py", "dp_mst_decode.py", "dp_wire_analyze.py"):
+                result = subprocess.run([sys.executable, str(tools / tool), str(source)], capture_output=True)
+                self.assertEqual(result.returncode, 2, tool)
+                self.assertNotIn(b"Traceback", result.stderr)
+
+
+class SourceOrderTests(unittest.TestCase):
+    """Exchanges framed as in-tree Linux and NVIDIA sources frame them, not as scenario() does."""
+
+    ALLOCATE = bytes.fromhex("1110010100")
+
+    def setUp(self):
+        self.trace = synthetic.Trace()
+        self.trace.transaction(0x108, b"\x01")
+
+    def analyze(self):
+        value = synthetic.scenario("C")
+        value["records"] = self.trace.records
+        value["interval"]["end_ns"] = self.trace.timestamp
+        return wire.analyze(value)["analysis"]
+
+    def send(self, body, base, lct=1, rad=b"", lcr=0, flags=0, sequence=0, window=None):
+        header = bytearray([(lct << 4) | lcr]) + rad + bytes([flags | (len(body) + 1), 0xc0 | (sequence << 4)])
+        header[-1] |= mst.crc(header, 4, 0x13, len(header) * 8 - 4)
+        raw = bytes(header) + body + bytes([mst.crc(body, 8, 0xd5)])
+        raw = raw.ljust(window or 0, b"\xa5")
+        for offset in range(0, len(raw), 16):
+            self.trace.transaction(base + offset, raw[offset:offset + 16], base in (0x1400, 0x1600))
+
+    def slots(self, payload, start, count):
+        self.trace.transaction(0x1c0, bytes([payload, start, count]))
+
+    def test_slots_and_act_before_allocation(self):
+        self.slots(1, 1, 10)
+        self.trace.transaction(0x2c0, b"\x01", True)
+        self.trace.transaction(0x2c0, b"\x03", True)
+        self.trace.exchange(self.ALLOCATE, self.ALLOCATE)
+        gates = self.analyze()["gates"]
+        self.assertEqual(gates["W1.7"]["state_problems"], [])
+        self.assertTrue(gates["W1.7"]["only_one_payload_established"])
+        self.assertTrue(gates["W1.8"]["completion_observed"])
+
+    def test_local_slots_count_toward_concurrency(self):
+        second = bytes.fromhex("1120020100")
+        self.slots(1, 1, 10)
+        self.slots(2, 11, 10)
+        self.trace.exchange(self.ALLOCATE, self.ALLOCATE)
+        self.trace.exchange(self.ALLOCATE[:3] + b"\x00\x00", self.ALLOCATE[:3] + b"\x00\x00")
+        self.trace.exchange(second, second)
+        self.assertEqual(self.analyze()["gates"]["W1.7"]["exclusive_max_concurrent_ids"], 2)
+
+    def test_payload_table_clear(self):
+        self.slots(0, 0, 0x3f)
+        self.trace.exchange(self.ALLOCATE, self.ALLOCATE)
+        self.slots(1, 1, 10)
+        self.assertTrue(self.analyze()["gates"]["W1.7"]["only_one_payload_established"])
+
+    def test_clear_does_not_hide_unresolved_state(self):
+        self.slots(2, 1, 10)
+        self.slots(0, 0, 0x3f)
+        self.trace.exchange(self.ALLOCATE, self.ALLOCATE)
+        self.slots(0, 0, 0x3f)
+        gate = self.analyze()["gates"]["W1.7"]
+        self.assertEqual(gate["state_problems"], ["local_clear_scope_unresolved", "unmatched_local_payload_id"])
+        self.assertIsNone(gate["exclusive_max_concurrent_ids"])
+
+    def test_broadcast_request_with_plain_reply(self):
+        self.send(b"\x14", 0x1000, lcr=6, flags=0xc0)
+        self.send(b"\x14", 0x1400)
+        result = self.analyze()
+        self.assertEqual(result["completeness_problems"], [])
+        self.assertEqual(len(result["gates"]["W1.7"]["clears"]), 1)
+
+    def test_paths_differing_only_in_link_count(self):
+        for sequence, lct in enumerate((2, 3)):
+            self.send(bytes.fromhex("2211500100105001"), 0x1000, lct, b"\x10", lct - 1, sequence=sequence)
+            self.send(bytes.fromhex("22010100"), 0x1400, lct, b"\x10", sequence=sequence)
+        gate = self.analyze()["gates"]["W1.5"]
+        self.assertEqual(gate["edid_probed_path_count"], 2)
+
+    def test_fixed_window_reads_past_declared_chunk(self):
+        self.send(b"\x14", 0x1000)
+        self.send(b"\x14", 0x1400, window=48)
+        self.assertEqual(self.analyze()["completeness_problems"], [])
+
+    def test_reads_beyond_window_or_after_gap_stay_unqualified(self):
+        for offset in (32, 48):
+            with self.subTest(offset=offset):
+                self.setUp()
+                self.send(b"\x14", 0x1000)
+                self.send(b"\x14", 0x1400, window=16 if offset == 32 else 48)
+                self.trace.transaction(0x1400 + offset, bytes(16), True)
+                self.assertIn("unqualified_sideband_exchange", self.analyze()["completeness_problems"])
 
 
 if __name__ == "__main__":

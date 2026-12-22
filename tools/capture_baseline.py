@@ -6,6 +6,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import xml.parsers.expat
 
 
 REGISTRY_CLASSES = (
@@ -184,7 +185,7 @@ def capture(output, probe=None):
     if raw:
         try:
             save("system-profiler.json", sanitize_profiler(json.loads(raw)))
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, AttributeError, RecursionError):
             record["status"] = "parse_error"
     records.append(record)
 
@@ -193,7 +194,7 @@ def capture(output, probe=None):
         try:
             nodes = plistlib.loads(raw) if raw else []
             save("ioreg-" + class_name + ".json", [select_registry_properties(node) for node in nodes])
-        except (ValueError, TypeError, plistlib.InvalidFileException):
+        except (ValueError, TypeError, AttributeError, plistlib.InvalidFileException, xml.parsers.expat.ExpatError):
             record["status"] = "parse_error"
         records.append(record)
 

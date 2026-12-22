@@ -389,8 +389,10 @@ Linux's historical `drm_dp_msg_data_crc4` name. Fixed CRC-8 check vector
 48-byte buffer and reassembled body by 256 bytes.
 
 Implemented: LINK_ADDRESS, CONNECTION_STATUS_NOTIFY, ENUM_PATH_RESOURCES,
-ALLOCATE_PAYLOAD, QUERY_PAYLOAD, CLEAR_PAYLOAD_ID_TABLE, REMOTE_DPCD_READ/WRITE,
-REMOTE_I2C_READ/WRITE and POWER_UP/DOWN_PHY. Unknown opcodes remain raw and
+ALLOCATE_PAYLOAD, QUERY_PAYLOAD, RESOURCE_STATUS_NOTIFY, CLEAR_PAYLOAD_ID_TABLE,
+REMOTE_DPCD_READ/WRITE, REMOTE_I2C_READ/WRITE, POWER_UP/DOWN_PHY and
+QUERY_STREAM_ENC_STATUS. A signed QUERY_STREAM_ENC_STATUS reply keeps its
+undecoded signature flagged as excess bytes. Unknown opcodes remain raw and
 cannot establish completeness. NAKs remain distinct from AUX ACKs. Partial,
 CRC-bad and orphan-sequence messages remain visible; a later valid retransmission
 does not erase the earlier error.
@@ -408,8 +410,9 @@ association window, with known declared direction and expected read length.
 Gaps, extra requests, malformed packets and unknown roles interrupt pairing.
 No missing request, ACK or EDID is fabricated.
 
-MST exchanges match channel, route, sequence, path and request ID, with
-port/VCPI/returned-length consistency checks. Allocation state distinguishes
+MST exchanges match channel, link count/RAD, sequence and request ID, with
+port/VCPI/returned-length consistency checks. The header broadcast and path bits
+are not compared, because replies need not repeat them. Allocation state distinguishes
 requests, accepted PBN, zero-PBN removal and clear/reset; repeated IDs are not
 automatically additional channels. Timeline output carries raw-event references,
 acceptance/completeness and errors. Earlier valid observations remain visible
@@ -420,7 +423,10 @@ opposite sides of a gap do not establish concurrency. Non-root clear scope
 remains unresolved and blocks an exclusive count. Slot qualification currently
 requires a complete three-byte write and observed 8b/10b channel coding at
 `0x108`; unsupported/unknown coding is not silently treated as 63-slot DP.
-Unmatched local payload IDs also block exclusivity. Resource replies, correlated
+A source may write local slots and wait for ACT before it sends
+ALLOCATE_PAYLOAD, so such an ID counts toward observed concurrency and blocks
+exclusivity only if no allocation has claimed it by the next clear/reset or the
+end of the capture. Resource replies, correlated
 QUERY replies and accepted clears are exposed separately from attempts.
 QUERY replies also reconcile retained PBN/ID state; contradictory observations
 are preserved and block an exclusive count rather than being ignored.
@@ -448,7 +454,8 @@ an **exclusive** count or `only_one_payload_established` additionally requires
 a complete interval and explicitly known initially empty table.
 
 ACT completion requires a qualified current slot update, an observed low
-ACT-handled state then updated+handled status in that epoch. A stale bit does
+ACT-handled state then updated+handled status in that epoch. A `00 00 3f` table
+clear needs no slot qualification and does not start an epoch. A stale bit does
 not qualify; incomplete capture returns unknown. `actual_act_packet_observed`
 and `real_source_ownership_established` remain false. Hardware authorization is
 always false, including for input labeled hardware. Known synthetic direction
@@ -606,7 +613,7 @@ comparison; lack of replies never stops B0/design/simulation work.
 | --- | --- | --- |
 | Time to useful trace | Depends on availability, cable fit/export/loss qualification | B0 pipeline works now; electrical design/bench validation still required; no fabricated delivery estimate |
 | Raw access | Documented binary/HTML, exact lossless format unresolved | Neutral raw inputs/bundle preservation implemented; real acquisition not built |
-| MST decode | Advertised by vendor | Twelve messages and conservative reassembly/evaluator tested synthetically |
+| MST decode | Advertised by vendor | Fourteen messages and conservative reassembly/evaluator tested synthetically |
 | Completeness confidence | Buffer/overflow semantics still need evidence | Explicit losses/unknowns block negatives; physical loss instrumentation not yet validated |
 | Buffer depth | Manual says 14 MB; host streaming limits uncertain | Calculated FIFO/streaming targets, not installed hardware |
 | Electrical risk | Designed instrument, exact USB-C assembly still unqualified | Higher development risk; no Mac connection until B1-B5 and approval |

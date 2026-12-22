@@ -135,6 +135,28 @@ class OwnershipEvidenceTests(unittest.TestCase):
         self.assertEqual(result["gates"]["A"]["status"], "REAL_PROVENANCE_REVIEW_REQUIRED")
         self.assertEqual(result["real_evidence_passes"], 0)
 
+    def test_reviewed_pair_is_found_behind_an_unreviewed_one(self):
+        records = synthetic.scenario_records("two_sources")
+        third = copy.deepcopy(records[1])
+        third.update(sequence=2, timestamp_ns=records[1]["timestamp_ns"] + 1)
+        third["annotations"].update(claim_id="synthetic-claim-2", source_identity="synthetic-source-C")
+        third["annotations"]["provenance"]["references"][0]["sequence"] = 2
+        records.append(third)
+        for record in records:
+            record["producer"].update(synthetic=False, commit="a" * 40)
+            record["extensions"] = {}
+            record["annotations"]["provenance"]["origin"] = "observed"
+        claims = [record["annotations"]["claim_id"] for record in records]
+        for approved, status in (([claims[0], claims[2]], "REAL_EVIDENCE_GATE_PASS"),
+                                 ([claims[2]], "REAL_PROVENANCE_REVIEW_REQUIRED")):
+            review = {"review_version": 1, "capture_id": records[0]["capture_id"],
+                      "records_sha256": evidence.records_digest(records), "reviewer": "test-reviewer",
+                      "basis": "Constructed review", "approved_claim_ids": approved}
+            gate = evidence.evaluate(records, review)["gates"]["A"]
+            self.assertEqual(gate["status"], status)
+            if status == "REAL_EVIDENCE_GATE_PASS":
+                self.assertEqual(gate["claim_ids"], approved)
+
     def test_synthetic_cannot_receive_real_review(self):
         records = synthetic.scenario_records("two_sources")
         review = {"review_version": 1, "capture_id": records[0]["capture_id"],

@@ -219,6 +219,11 @@
     "result_files":68,
     "result_hash_aggregate":"96c58e17b0ff3accf49b2430e59a0f4cd16940d00172d293bbe6b2b3669477c9",
     "manifest_sha256":"bfea6aefc06468600a9e9e08a601f4c8d6e14f70123c57e1d208a27e9fe52633",
-    "original_model_source_sha256":"98d4e2444e0d649333f1cb943c4b87e7c2c23d0f17672b1e23c1aa14e2999433"
+    "original_source_sha256": {
+      "tools/dp_aux_decode.py":"078dc3c27cd411dab02af6fadac1876c0ca01ebbbc928bc828dca3125dcbd51b",
+      "tools/dp_aux_differential.py":"98d4e2444e0d649333f1cb943c4b87e7c2c23d0f17672b1e23c1aa14e2999433",
+      "tools/dp_mst_decode.py":"26214b8582c293ec432ec4b887b0d44416db94031eeffa58f3135ed4bd0293ab",
+      "tools/dp_wire_analyze.py":"eb307b07a4b9ce0e66253bf89abc43be5aebe6fa24579fe60f0a9e9e7ec9a12c"
+    }
   }
 }

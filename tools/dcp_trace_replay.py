@@ -67,12 +67,14 @@ def main(argv=None):
     for field in ("endpoint", "channel"):
         parser.add_argument("--" + field, type=int)
     parser.add_argument("--service")
-    parser.add_argument("--opcode", type=_opcode, help="JSON scalar or literal string; typed matching")
+    parser.add_argument("--opcode", type=_opcode, default=argparse.SUPPRESS, help="JSON scalar or literal string; typed matching")
     parser.add_argument("--realtime", action="store_true", help="optional host delay, capped at one second per interval; default off")
     parser.add_argument("--speed", type=float, default=1.0)
     arguments = parser.parse_args(argv)
-    filters = {field: getattr(arguments, field) for field in ("endpoint", "channel", "service", "opcode")
+    filters = {field: getattr(arguments, field) for field in ("endpoint", "channel", "service")
                if getattr(arguments, field) is not None}
+    if hasattr(arguments, "opcode"):
+        filters["opcode"] = arguments.opcode
     try:
         selected, summary = replay(arguments.input, filters, arguments.realtime, arguments.speed)
     except (OSError, schema.TraceFormatError) as error:

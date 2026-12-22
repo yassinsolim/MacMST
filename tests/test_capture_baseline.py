@@ -1,6 +1,9 @@
+import json
 import importlib.util
 import pathlib
+import tempfile
 import unittest
+from unittest import mock
 
 
 SOURCE = pathlib.Path(__file__).resolve().parents[1] / "tools" / "capture_baseline.py"
@@ -63,6 +66,18 @@ class CapturePrivacyTests(unittest.TestCase):
                          ["IOFramebuffer", "IOFramebufferI2CInterface", "IODisplayConnect"])
         self.assertEqual(result[1]["ancestors"], ["fb"])
         self.assertNotIn("Host", str(result))
+
+    def test_malformed_command_output_is_recorded_not_raised(self):
+        def execute(argv):
+            raw = b"[" * 200000 if "system_profiler" in argv[0] else b"<plist><dict>" if "-a" in argv else b""
+            return {"argv": argv, "status": "error"}, raw
+
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(capture, "execute", execute), \
+                mock.patch("builtins.print"):
+            output = pathlib.Path(directory) / "baseline"
+            capture.capture(output)
+            statuses = [record["status"] for record in json.loads((output / "manifest.json").read_text())["commands"]]
+        self.assertEqual(statuses.count("parse_error"), 1 + len(capture.REGISTRY_CLASSES))
 
 
 if __name__ == "__main__":
