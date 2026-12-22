@@ -129,6 +129,8 @@ class DyldCache:
         for file, expected_uuid in files:
             size = file.stat().st_size
             header = self.read_disk(file, 0, min(size, 8192))
+            if len(header) < 552:
+                raise ValueError("Truncated cache component header")
             if header[88:104] != expected_uuid:
                 raise ValueError("Cache component UUID does not match primary header")
             ordinary = cache_mappings(header, size)

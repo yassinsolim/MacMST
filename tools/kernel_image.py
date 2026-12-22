@@ -212,6 +212,10 @@ def bounded_slice(data, offset, size):
     return memoryview(data)[offset:offset + size]
 
 
+# LC_SYMTAB, LC_SEGMENT_64, LC_UUID and LC_FUNCTION_STARTS fixed structure sizes from <mach-o/loader.h>.
+MINIMUM_COMMAND_SIZES = {0x2: 24, 0x19: 72, 0x1b: 24, 0x26: 16}
+
+
 def macho_commands(data, offset=0):
     header = bounded_slice(data, offset, 32)
     magic, cpu, subtype, filetype, count, size, flags, reserved = struct.unpack("<8I", header)
@@ -222,7 +226,7 @@ def macho_commands(data, offset=0):
     cursor = offset + 32
     for index in range(count):
         command, length = struct.unpack("<II", bounded_slice(data, cursor, 8))
-        if length < 8 or length % 8 or cursor + length > offset + 32 + size:
+        if length < MINIMUM_COMMAND_SIZES.get(command, 8) or length % 8 or cursor + length > offset + 32 + size:
             raise ValueError("Invalid Mach-O command length")
         commands.append((command, cursor, bounded_slice(data, cursor, length)))
         cursor += length
@@ -325,11 +329,11 @@ def macho_sections(data, offset):
             section = raw[72 + index * 80:72 + (index + 1) * 80]
             name = bytes(section[:16]).split(b"\0", 1)[0].decode("ascii")
             address, size, file_offset = struct.unpack_from("<QQI", section, 32)
-            flags = struct.unpack_from("<I", section, 64)[0]
+            flags, reserved1 = struct.unpack_from("<II", section, 64)
             if flags & 0xff not in (1, 0xc, 0x12):
                 bounded_slice(data, file_offset, size)
             sections.append({"segment": segment, "section": name, "address": address,
-                             "size": size, "file_offset": file_offset, "flags": flags})
+                             "size": size, "file_offset": file_offset, "flags": flags, "reserved1": reserved1})
     return sections
 
 
