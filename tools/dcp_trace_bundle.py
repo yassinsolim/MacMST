@@ -26,6 +26,11 @@ def _require(condition, message):
 
 def safe_path(root, relative):
     schema.text(relative, "bundle path")
+    try:
+        encoded = os.fsencode(relative)
+    except UnicodeEncodeError as error:
+        raise schema.TraceFormatError("bundle path is not a valid file name", "INVALID_BUNDLE") from error
+    _require(b"\0" not in encoded, "bundle path is not a valid file name")
     path = pathlib.PurePosixPath(relative)
     _require(not path.is_absolute() and "\\" not in relative and
              all(part not in ("", ".", "..") for part in relative.split("/")), "unsafe bundle path")

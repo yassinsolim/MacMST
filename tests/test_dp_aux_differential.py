@@ -183,6 +183,13 @@ class WindowAdapterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             differential.adapt_window_capture(capture)
 
+    def test_malformed_interval_and_coverage_rejected(self):
+        for field in ("interval", "coverage"):
+            for value in (None, [], "x"):
+                capture = {**self.capture({**window_record(), "loss_state": "unknown"}), field: value}
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                    differential.adapt_window_capture(capture)
+
     def test_missing_samples_are_loss_not_idle(self):
         capture = self.capture(window_record())
         capture["records"][0]["timestamp_ns"] = 1000

@@ -8,6 +8,7 @@ import pathlib
 import plistlib
 import re
 import sys
+import xml.parsers.expat
 
 
 TEXT_FIELDS = frozenset({
@@ -61,10 +62,15 @@ def driver_personality(file):
     if file.stat().st_size > 4 * 1024 * 1024:
         raise ValueError("Driver personality file exceeds bound")
     raw = file.read_bytes()
-    properties = plistlib.loads(raw)
-    if properties.get("CFBundleIdentifier") != "com.apple.driver.DCPDPFamilyProxy":
+    try:
+        properties = plistlib.loads(raw)
+    except xml.parsers.expat.ExpatError as error:
+        raise ValueError("Malformed DCPDP personality property list") from error
+    if not isinstance(properties, dict) or properties.get("CFBundleIdentifier") != "com.apple.driver.DCPDPFamilyProxy":
         raise ValueError("Unexpected DCPDP personality bundle")
     personalities = properties.get("IOKitPersonalities", {})
+    if not isinstance(personalities, dict):
+        raise ValueError("Invalid DCPDP personality dictionary")
     selected = {name: select_properties(value) for name, value in personalities.items()
                 if isinstance(value, dict) and value.get("IOClass") == "DCPDPDeviceProxy"}
     if len(selected) != 1:
@@ -336,7 +342,7 @@ def main():
     exit_code = 0
     try:
         report["observation"] = reader.collect(json.loads(raw))
-    except (ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError) as error:
         report["error"] = str(error)
         exit_code = 1
     report["calls"] = reader.calls
