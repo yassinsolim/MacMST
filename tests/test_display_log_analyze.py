@@ -118,9 +118,22 @@ class DisplayLogTests(unittest.TestCase):
         self.assertEqual(identifiers["unit"], ["0"])
 
     def test_negated_or_hypothetical_decisions_are_unknown(self):
-        for message in ("MST not disabled", "example source 1 -> DPTX0", "would select mirror mode"):
+        for message in ("MST not disabled", "example source 1 -> DPTX0", "would select mirror mode",
+                        "no MST detected", "MST disabled: false", "MST disabled = 0", "mirror enabled: no"):
             result = logs.analyze_records([record(message)])
             self.assertEqual(result["normalized_records"][0]["classification"]["events"], ["UNKNOWN_EVENT"])
+
+    def test_zero_after_an_identified_object_is_not_a_denial(self):
+        for message, event in (("created device: 0", "DEVICE_CREATED"), ("HPD = 0", "HPD_CHANGE"),
+                               ("MST disabled: true", "MST_DISABLED")):
+            self.assertIn(event, logs.classify_message(message)["events"])
+
+    def test_deeply_nested_log_exits_with_a_status(self):
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stderr(io.StringIO()) as errors:
+            path = pathlib.Path(directory) / "log.ndjson"
+            path.write_bytes(b"[" * 200000)
+            self.assertEqual(logs.main(["analyze", str(path)]), 2)
+        self.assertEqual(json.loads(errors.getvalue())["status"], "FAILED")
 
     def test_window_and_record_budgets(self):
         self.assertFalse(logs.in_scope(record("created device", "2026-09-16T11:30:00Z")))

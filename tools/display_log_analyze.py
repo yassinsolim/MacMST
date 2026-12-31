@@ -30,8 +30,12 @@ TIMESTAMP = re.compile(r"(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z
 PRIVATE = re.compile(r"<private>|<redacted>|\[REDACTED[^\]]*\]", re.I)
 IRRELEVANT_PRIVATE = re.compile(r"/(?:Users|home)/|(?:https?|ssh|ftp)://|\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b|\b(?:\d{1,3}\.){3}\d{1,3}\b")
 PERSONAL_IDENTIFIER = re.compile(r"\b(serial(?:[_ -]?number)?|uuid|guid|udid|mac[_ -]?address)\s*[:=]\s*(?:\"[^\"]*\"|[^\s,;]+)", re.I)
-NEGATED_OR_HYPOTHETICAL = re.compile(r"\b(?:not|never|would|might|could|hypothetical|example|attempt(?:ing)?|request(?:ed)?|query|dry-run)\b", re.I)
+NEGATED_OR_HYPOTHETICAL = re.compile(r"\b(?:no|not|never|would|might|could|hypothetical|example|attempt(?:ing)?|request(?:ed)?|query|dry-run)\b", re.I)
 IDENTIFIER = r"(?:0x[0-9a-fA-F]+|[0-9]+)"
+# "MST disabled: false" denies the matched state. A trailing 0 can also be an identifier
+# ("created device: 0"), so it only denies words that name a boolean state.
+NOT_DENIED = (r"(?!\s*[:=]\s*false\b)"
+              r"(?!(?:(?<=abled)|(?<=ctive)|(?<=detected))\s*[:=]\s*0\b)")
 EVENT_RULES = (
     ("LINK_DETECTED", r"\b(?:physical\s+)?link\s+(?:was\s+)?detected\b|\bdetected\s+(?:a\s+)?(?:DP|DisplayPort)\s+link\b"),
     ("HPD_CHANGE", r"\bHPD\s*(?:changed\s+(?:to\s+)?|[:=]\s*|is\s+)(?:high|low|asserted|deasserted|0|1|2)\b"),
@@ -133,21 +137,25 @@ def privacy_record(record):
     return retained, reasons
 
 
+def asserts(pattern, message):
+    return re.search(rf"(?:{pattern}){NOT_DENIED}", message, re.I) is not None
+
+
 def classify_message(message):
     if PRIVATE.search(message) or NEGATED_OR_HYPOTHETICAL.search(message):
         return {"events": ["UNKNOWN_EVENT"], "explicit_source_labels": [], "source_bindings": [],
                 "second_downstream_statement": False, "mirror_decision": False, "mst_policy_decision": False,
                 "qualification": "REDACTED_OR_NON_ASSERTIVE_MESSAGE; no hidden value inferred"}
-    events = [name for name, pattern in EVENT_RULES if re.search(pattern, message, re.I)]
+    events = [name for name, pattern in EVENT_RULES if asserts(pattern, message)]
     mirror = "MIRROR_SELECTED" in events
-    mst = MST_DECISION.search(message) is not None
-    if mirror or mst or re.search(r"\bpolicy\s+(?:decision|selected|rejected|enforced)\b", message, re.I):
+    mst = asserts(MST_DECISION.pattern, message)
+    if mirror or mst or asserts(r"\bpolicy\s+(?:decision|selected|rejected|enforced)\b", message):
         events.append("POLICY_DECISION")
     bindings = [{"source_label": match[1], "dptx_label": match[2], "basis": "EXPLICIT_LOG_TEXT_NOT_INDEPENDENT_HARDWARE_SEMANTICS"}
                 for match in SOURCE_BINDING.finditer(message)]
     sources = sorted({match[1] for match in SOURCE_CREATED.finditer(message)} | {item["source_label"] for item in bindings})
     return {"events": events or ["UNKNOWN_EVENT"], "explicit_source_labels": sources, "source_bindings": bindings,
-            "second_downstream_statement": SECOND_ENTITY.search(message) is not None,
+            "second_downstream_statement": asserts(SECOND_ENTITY.pattern, message),
             "mirror_decision": mirror, "mst_policy_decision": mst,
             "qualification": "EXPLICIT_MESSAGE_PATTERN; manual contextual review required"}
 
@@ -591,7 +599,7 @@ def main(argv=None):
             if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_INPUT_BYTES:
                 raise ValueError("Offline log input must be a bounded regular nonsymlink file")
             print(json.dumps(analyze_records(parse_ndjson(path.read_bytes())), indent=2, sort_keys=True))
-    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError, subprocess.SubprocessError) as error:
         print(json.dumps({"status": "FAILED", "error_type": type(error).__name__,
                           "limit": "No privilege escalation, live stream or private fallback"}), file=sys.stderr)
         return 2

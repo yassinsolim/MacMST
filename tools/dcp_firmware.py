@@ -218,7 +218,6 @@ def runtime_view(raw):
         raise ValueError("Ambiguous main DCP runtime image")
     selected = candidates[0]
     text = next(segment for segment in selected["segments"] if segment["name"] == "__TEXT")
-    data = next(segment for segment in selected["segments"] if segment["name"] == "__DATA")
     config = raw[layout["config_offset"]:layout["config_offset"] + layout["config_size"]]
     metadata_nodes = [node for node in parse_devicetree(config) if node["path"].endswith("/dcp_legacy/metadata")]
     segment_sources = {"__TEXT": ranges["rtxt"], "__DATA": ranges["rdat"]}
@@ -599,7 +598,10 @@ def main():
             if ipsw_dcp.sha256(raw) != member["sha256"]:
                 raise ValueError("Retained component hash mismatch")
             components = mapping["selected"]["display_components"]
-            key = "DeviceTree" if member["path"] == mapping["devicetree_path"] else next(key for key in mapping["normal_dcp_components"] if components[key]["Info"]["Path"] == member["path"])
+            key = "DeviceTree" if member["path"] == mapping["devicetree_path"] else next(
+                (key for key in mapping["normal_dcp_components"] if components[key]["Info"]["Path"] == member["path"]), None)
+            if key is None:
+                raise ValueError("Retained member path matches no selected DCP component")
             decoded, evidence = decode_im4p(raw, components[key])
             evidence.update(component_key=key, path=member["path"])
             destination = args.output / (pathlib.PurePosixPath(member["path"]).name + ".payload")

@@ -14,6 +14,7 @@ SCHEMA_VERSION = 1
 DECODER_VERSION = "macmst-aux-1"
 MAX_INPUT_BYTES = 16 * 1024 * 1024
 MAX_RECORDS = 100000
+MAX_NESTING = 64
 COMMANDS = {0: "I2C_WRITE", 1: "I2C_READ", 2: "I2C_WRITE_STATUS_UPDATE",
             4: "I2C_WRITE_MOT", 5: "I2C_READ_MOT", 6: "I2C_WRITE_STATUS_UPDATE_MOT",
             8: "NATIVE_WRITE", 9: "NATIVE_READ"}
@@ -65,10 +66,17 @@ def parse_capture(raw):
         return result
 
     try:
-        return json.loads(raw, object_pairs_hook=unique_object, parse_float=finite_float,
-                          parse_constant=lambda value: (_ for _ in ()).throw(ValueError("Non-finite JSON")))
+        capture = json.loads(raw, object_pairs_hook=unique_object, parse_float=finite_float,
+                             parse_constant=lambda value: (_ for _ in ()).throw(ValueError("Non-finite JSON")))
     except RecursionError as error:
         raise ValueError("JSON nesting exceeds decoder limit") from error
+    level = [[capture]]
+    for unused in range(MAX_NESTING + 1):
+        level = [child for item in level for child in (item.values() if isinstance(item, dict) else item)
+                 if isinstance(child, (dict, list))]
+        if not level:
+            return capture
+    raise ValueError("JSON nesting exceeds decoder limit")
 
 
 def recover_waveform(record):

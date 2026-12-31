@@ -11,6 +11,7 @@ import plistlib
 import re
 import subprocess
 import sys
+import xml.parsers.expat
 
 from capture_baseline import PROFILER_FIELDS, REGISTRY_FIELDS
 
@@ -737,7 +738,8 @@ def main(argv=None):
             if before["state"] != "disconnected" or after["state"] != "connected":
                 raise ValueError("Differential requires disconnected then connected captures")
             print(json.dumps(diff_snapshots(before, after), indent=2, sort_keys=True))
-    except (OSError, ValueError, KeyError, TypeError, plistlib.InvalidFileException, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, plistlib.InvalidFileException,
+            xml.parsers.expat.ExpatError, subprocess.SubprocessError) as error:
         print(json.dumps({"status": "FAILED", "error_type": type(error).__name__, "scope": "public snapshot validation; no escalation or private fallback"}), file=sys.stderr)
         return 2
     return 0

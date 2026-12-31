@@ -1014,6 +1014,37 @@ class StaticAnalysisParserTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 kernel_image.macho_commands(invalid)
 
+    def test_macho_commands_reject_short_known_structures(self):
+        for command, minimum in ((0x2, 24), (0x19, 72), (0x26, 16)):
+            size = minimum - 8
+            data = struct.pack("<8I", 0xfeedfacf, 0x0100000c, 2, 0xc, 1, size, 0, 0) + struct.pack("<II", command, size)
+            with self.subTest(command=command), self.assertRaises(ValueError):
+                kernel_image.macho_commands(data + bytes(size - 8))
+
+    def test_macho_sections_keep_the_stub_symbol_index(self):
+        section = struct.pack("<16s16sQQIIIIIIII", b"__auth_stubs", b"__TEXT", 0x1000, 16, 0, 2, 0, 0, 0x80000408, 7, 16, 0)
+        segment = struct.pack("<II16sQQQQIIII", 0x19, 152, b"__TEXT", 0x1000, 16, 0, 16, 5, 5, 1, 0) + section
+        data = struct.pack("<8I", 0xfeedfacf, 0x0100000c, 2, 0xc, 1, len(segment), 0, 0) + segment
+        self.assertEqual(kernel_image.macho_sections(data, 0)[0]["reserved1"], 7)
+
+    def test_cache_rejects_a_component_shorter_than_its_header(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            header = bytearray(0x1000)
+            header[:16] = b"dyld_v1  arm64e\0"
+            struct.pack_into("<II", header, 16, 448, 1)
+            struct.pack_into("<QQQII", header, 448, 0x180000000, 0x1000, 0, 5, 5)
+            struct.pack_into("<II", header, 312, 480, 1)
+            struct.pack_into("<QQQ", header, 480, 0x180000000, 0x1000, 0)
+            struct.pack_into("<II", header, 392, 0x300, 1)
+            header[0x300 + 24:0x300 + 27] = b".01"
+            component = header[:200]
+            struct.pack_into("<II", component, 16, 24, 0)
+            (root / "cache").write_bytes(header)
+            (root / "cache.01").write_bytes(component)
+            with self.assertRaises(ValueError):
+                dyld_cache.DyldCache(root / "cache")
+
     def test_macho_strings_fail_closed(self):
         self.assertEqual(kernel_image.cstring(b"\0method\0", 1), "method")
         for raw, offset in ((b"bad", 0), (b"ok\0", 8), (b"ok\0", -1)):

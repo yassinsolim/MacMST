@@ -18,6 +18,10 @@ int main(int argc, char* argv[]) {
     try {
         const auto report = macmst::macos::collect_probe();
         std::cout << (argc == 3 ? report.json : report.text);
+        if (!std::cout.flush()) {
+            std::cerr << "Could not write the report.\n";
+            return 1;
+        }
         if (!report.complete) {
             std::cerr << "Some observations failed; see the report errors.\n";
             return 1;

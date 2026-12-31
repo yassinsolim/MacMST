@@ -406,8 +406,9 @@ only the changed source hash updates its manifest. v1 is an earlier retained
 generation, not presented as matching the final catalog or summary format.
 
 The golden M5P10 regression regenerates every file and checks an aggregate of
-all68 result hashes. It normalizes **only** the extended model's source hash
-when comparing the original manifest. Golden result aggregate:
+all68 result hashes. When comparing the original manifest it normalizes **only**
+the source hashes of files edited since M5P10, whose original values are recorded
+under `m5p10_regression.original_source_sha256`. Golden result aggregate:
 `96c58e17b0ff3accf49b2430e59a0f4cd16940d00172d293bbe6b2b3669477c9`.
 This is tested without requiring ignored historical artifacts in a fresh clone.
 

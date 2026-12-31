@@ -12,9 +12,9 @@ DECODER_VERSION = "macmst-mst-1"
 ORACLE = "238650ef6c7c7cca08e032527329424c9fbd70e5"
 MESSAGES = {0x01: "LINK_ADDRESS", 0x02: "CONNECTION_STATUS_NOTIFY",
             0x10: "ENUM_PATH_RESOURCES", 0x11: "ALLOCATE_PAYLOAD", 0x12: "QUERY_PAYLOAD",
-            0x14: "CLEAR_PAYLOAD_ID_TABLE", 0x20: "REMOTE_DPCD_READ",
+            0x13: "RESOURCE_STATUS_NOTIFY", 0x14: "CLEAR_PAYLOAD_ID_TABLE", 0x20: "REMOTE_DPCD_READ",
             0x21: "REMOTE_DPCD_WRITE", 0x22: "REMOTE_I2C_READ", 0x23: "REMOTE_I2C_WRITE",
-            0x24: "POWER_UP_PHY", 0x25: "POWER_DOWN_PHY"}
+            0x24: "POWER_UP_PHY", 0x25: "POWER_DOWN_PHY", 0x38: "QUERY_STREAM_ENC_STATUS"}
 BUFFERS = {0x1000: "down_request", 0x1200: "up_reply", 0x1400: "down_reply", 0x1600: "up_request"}
 
 
@@ -100,10 +100,17 @@ def decode_body(raw, channel):
             elif opcode in (0x20, 0x22):
                 result["port"] = reader.byte() & 15
                 result["data_hex"] = reader.take(reader.byte()).hex()
-            elif opcode == 0x21:
+            elif opcode in (0x21, 0x23):
                 result["port"] = reader.byte() & 15
             elif opcode in (0x24, 0x25):
                 result["port"] = reader.byte() >> 4
+            elif opcode == 0x38:
+                status = reader.byte()
+                sink = reader.byte()
+                result.update(stream_state=status >> 6, repeater_present=bool(status & 0x20),
+                              encryption_enabled=bool(status & 0x10), auth_completed=bool(status & 8),
+                              sink_type_raw=sink >> 5, cp_type_raw=(sink >> 3) & 3,
+                              reply_signed=bool(sink & 1), status_raw=[status, sink], stream_id=reader.byte())
         else:
             if opcode in (0x10, 0x24, 0x25):
                 result["port"] = reader.byte() >> 4
@@ -113,6 +120,10 @@ def decode_body(raw, channel):
                 flags = reader.byte()
                 result.update(peer_type=flags & 7, input=bool(flags & 8), mcs=bool(flags & 16),
                               ddps=bool(flags & 32), legacy_present=bool(flags & 64), flags_raw=flags)
+            elif opcode == 0x13:
+                descriptor = reader.byte()
+                result.update(port=descriptor >> 4, fec_capable=bool(descriptor & 1),
+                              branch_guid=reader.take(16).hex(), available_pbn=reader.word())
             elif opcode == 0x11:
                 descriptor = reader.byte()
                 result.update(port=descriptor >> 4, number_sdp_streams=descriptor & 15,
@@ -142,6 +153,8 @@ def decode_body(raw, channel):
             elif opcode == 0x23:
                 result.update(port=reader.byte() >> 4, i2c_device=reader.byte())
                 result["data_hex"] = reader.take(reader.byte()).hex()
+            elif opcode == 0x38:
+                result.update(stream_id=reader.byte(), client_id=reader.take(7).hex(), event_behavior_raw=reader.byte())
         if reader.offset != len(raw):
             result["errors"].append("excess_body_bytes")
         if result["payload_id"] is not None and result["payload_id"] > 0x7f:
@@ -250,6 +263,8 @@ def assemble(chunks):
 def from_aux(decoded):
     chunks = []
     buffers = {}
+    # Next offset after a completed read window, so fixed-size reads past the declared chunk are ignored.
+    drained = {}
 
     def flush(base, incomplete=True):
         state = buffers.pop(base)
@@ -264,6 +279,7 @@ def from_aux(decoded):
         if not transaction["complete"]:
             for base in list(buffers):
                 flush(base)
+            drained.clear()
             loss = "lost" if any(item and item["loss_state"] == "lost" for item in (request, reply)) else "unknown"
             for base, channel in BUFFERS.items():
                 gap = decode_chunk(b"", channel, loss)
@@ -283,6 +299,11 @@ def from_aux(decoded):
             continue
         data = bytes.fromhex((request if command == 8 else reply)["data_hex"])
         offset = address - base
+        if offset == 0:
+            drained.pop(base, None)
+        elif drained.get(base) == offset and offset + len(data) <= 48:
+            drained[base] += len(data)
+            continue
         if offset == 0 and base in buffers:
             flush(base)
         if base not in buffers:
@@ -301,6 +322,7 @@ def from_aux(decoded):
                 if len(raw) >= total:
                     if command == 9:
                         state["data"] = raw[:total]
+                        drained[base] = offset + len(data)
                     flush(base, False)
     for base in list(buffers):
         flush(base)

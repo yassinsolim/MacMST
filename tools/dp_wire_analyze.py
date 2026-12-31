@@ -22,7 +22,8 @@ def qualify_messages(messages):
             unpaired.append(message)
             pending.clear()
             continue
-        key = (message["lct"], message["rad"], message["sequence_number"], message["path"], message["broadcast"])
+        # Replies are matched by route, sequence and request ID; header broadcast/path bits may differ.
+        key = (message["lct"], message["rad"], message["sequence_number"])
         if message["channel"].endswith("request"):
             key = (message["channel"].split("_")[0],) + key
             if key in pending:
@@ -51,6 +52,10 @@ def qualify_messages(messages):
                           "consistent": consistent})
     unpaired.extend(pending.values())
     return exchanges, unpaired
+
+
+def clears_table(slot):
+    return (slot["payload_id"], slot["start_slot"], slot["slot_count"]) == (0, 0, 0x3f)
 
 
 def analyze(capture):
@@ -154,6 +159,7 @@ def analyze(capture):
                                     "count": ((value & 0x80) >> 1) | (value & 0x3f)})
     topologies = []
     remote_requests = []
+    edid_paths = set()
     resource_requests = []
     resource_replies = []
     allocation_requests = []
@@ -183,6 +189,8 @@ def analyze(capture):
                                     "i2c_device": message.get("i2c_device"), "length": message.get("length"),
                                     "data_hex": message.get("data_hex"),
                                     "preceding_i2c": message.get("preceding_i2c")})
+            if message["request_id"] == 0x22 and message.get("i2c_device") == 0x50:
+                edid_paths.add((message["lct"], message["rad"], message["port"]))
         elif message["request_id"] == 0x10:
             resource_requests.append(evidence)
         elif message["request_id"] == 0x11:
@@ -200,11 +208,11 @@ def analyze(capture):
                                "ports": ports, "downstream_port_count": len(outputs), "peer_count": len(peers),
                                "request_sequence": request["end_sequence"], "reply_sequence": reply["end_sequence"]})
         elif request["request_id"] == 0x11:
-            allocation = {"rad": request["rad"], "port": request["port"], "payload_id": request["payload_id"],
-                          "requested_pbn": request["pbn"], "accepted_pbn": reply["pbn"],
-                          "request_sequence": request["end_sequence"], "reply_sequence": reply["end_sequence"]}
-            accepted_allocations.append(allocation)
-            operations.append((reply["end_sequence"], "allocation", allocation))
+            accepted_allocations.append({"rad": request["rad"], "port": request["port"], "payload_id": request["payload_id"],
+                                         "requested_pbn": request["pbn"], "accepted_pbn": reply["pbn"],
+                                         "request_sequence": request["end_sequence"], "reply_sequence": reply["end_sequence"]})
+            key = (request["lct"], request["rad"], request["port"], request["payload_id"])
+            operations.append((reply["end_sequence"], "allocation", (key, reply["pbn"])))
         elif request["request_id"] == 0x10:
             resource_replies.append({"rad": request["rad"], "port": request["port"],
                                      "full_pbn": reply["full_pbn"], "available_pbn": reply["available_pbn"],
@@ -215,7 +223,8 @@ def analyze(capture):
                      "payload_id": request["payload_id"], "pbn": reply["pbn"],
                      "request_sequence": request["end_sequence"], "reply_sequence": reply["end_sequence"]}
             payload_queries.append(query)
-            operations.append((reply["end_sequence"], "query", query))
+            key = (request["lct"], request["rad"], request["port"], request["payload_id"])
+            operations.append((reply["end_sequence"], "query", (key, reply["pbn"])))
         elif request["request_id"] == 0x14:
             payload_clears.append({"rad": request["rad"], "broadcast": request["broadcast"],
                                    "request_sequence": request["end_sequence"], "reply_sequence": reply["end_sequence"]})
@@ -228,48 +237,50 @@ def analyze(capture):
     for exchange in exchanges:
         if not exchange["consistent"]:
             operations.append((exchange["reply"]["end_sequence"], "uncertain", None))
+    # Payload state is keyed by link count too: a zero low RAD nibble makes different paths look alike.
     active = {}
+    unmatched = set()
     maximum = 0
     table_epoch = 0
     low_act_epoch = None
     act_completions = []
     for sequence, operation, value in sorted(operations, key=lambda item: item[0]):
-        if operation in ("reset", "uncertain"):
+        table_clear = operation == "slots" and clears_table(value)
+        if operation in ("reset", "uncertain") or table_clear:
+            if unmatched:
+                payload_state_problems.append("unmatched_local_payload_id")
+            if table_clear and active:
+                payload_state_problems.append("local_clear_scope_unresolved")
+            unmatched.clear()
             active.clear()
             table_epoch = 0
             low_act_epoch = None
-        elif operation == "allocation":
-            key = (value["rad"], value["port"], value["payload_id"])
-            if value["accepted_pbn"] and value["payload_id"]:
-                active[key] = value
-            else:
-                active.pop(key, None)
-            maximum = max(maximum, len({key[2] for key in active}))
-        elif operation == "query":
-            key = (value["rad"], value["port"], value["payload_id"])
-            previous = active.get(key, {})
-            if previous.get("accepted_pbn", previous.get("pbn", 0)) != value["pbn"]:
+        elif operation in ("allocation", "query"):
+            key, pbn = value
+            if operation == "query" and active.get(key, 0) != pbn:
                 payload_state_problems.append("payload_query_conflicts_with_history")
-            if value["pbn"] and value["payload_id"]:
-                active[key] = value
+            if pbn and key[3]:
+                active[key] = pbn
+                unmatched.discard(key[3])
             else:
                 active.pop(key, None)
-            maximum = max(maximum, len({key[2] for key in active}))
         elif operation == "slots":
             table_epoch = table_epoch + 1 if value["qualified"] else 0
             low_act_epoch = None
             if not value["qualified"]:
                 payload_state_problems.append("unqualified_slot_write")
-            elif value["slot_count"] and value["payload_id"] not in {key[2] for key in active}:
-                payload_state_problems.append("unmatched_local_payload_id")
+            elif value["slot_count"] and value["payload_id"] not in {key[3] for key in active}:
+                # Sources may program local slots and wait for ACT before sending ALLOCATE_PAYLOAD.
+                unmatched.add(value["payload_id"])
         elif operation == "status":
             if table_epoch and not value["value"] & 2:
                 low_act_epoch = table_epoch
             if table_epoch and low_act_epoch == table_epoch and value["value"] & 3 == 3:
                 act_completions.append({**value, "table_epoch": table_epoch, "end_sequence": sequence})
                 low_act_epoch = None
-    edid_paths = sorted({(item["rad"], item["port"]) for item in remote_requests
-                         if item["request_id"] == 0x22 and item["i2c_device"] == 0x50})
+        maximum = max(maximum, len({key[3] for key in active} | unmatched))
+    if unmatched:
+        payload_state_problems.append("unmatched_local_payload_id")
     payload_complete = complete and coverage.get("initial_payload_table_empty") is True and not payload_state_problems
     mst_enable = ("MST_ENABLE_ESTABLISHED" if enables else
                   "MST_ENABLE_NOT_OBSERVED_IN_COMPLETE_CAPTURE" if complete else "MST_ENABLE_UNRESOLVED")
@@ -283,13 +294,13 @@ def analyze(capture):
         "W1.3": gate(complete_messages=sum(message["complete"] for message in sideband["messages"]),
                      rejected_or_partial_messages=sum(not message["complete"] for message in sideband["messages"])),
         "W1.4": gate(topologies=topologies, notifications=notifications),
-        "W1.5": gate(remote_accesses=remote_requests, edid_probed_paths=[{"rad": rad, "port": port} for rad, port in edid_paths],
+        "W1.5": gate(remote_accesses=remote_requests, edid_probed_paths=[{"rad": rad, "port": port} for _, rad, port in sorted(edid_paths)],
                      edid_probed_path_count=len(edid_paths), edid_contents_validated=False),
         "W1.6": gate(resource_requests=resource_requests, accepted_resources=resource_replies),
         "W1.7": gate(requests=allocation_requests, accepted=accepted_allocations, slots=slots,
                  queries=payload_queries, clears=payload_clears,
                  state_problems=sorted(set(payload_state_problems)),
-                 retained_payload_ids_at_end=sorted({key[2] for key in active}),
+                 retained_payload_ids_at_end=sorted({key[3] for key in active}),
                      observed_payload_ids=sorted({item["payload_id"] for item in [*accepted_allocations, *payload_queries]
                                                   if item.get("accepted_pbn", item.get("pbn")) and item["payload_id"]}),
                      observed_max_concurrent_ids=maximum,
@@ -297,7 +308,8 @@ def analyze(capture):
                      only_one_payload_established=payload_complete and maximum == 1,
                      allocation_history_complete=payload_complete),
         "W1.8": gate(status_reads=act_reads,
-                 completion_observed=bool(act_completions) if complete and all(slot["qualified"] for slot in slots) else None,
+                 completion_observed=(bool(act_completions) if complete and
+                                      all(slot["qualified"] or clears_table(slot) for slot in slots) else None),
                      completion_evidence=act_completions, actual_act_packet_observed=False),
         "W1.9": gate(sink_count_reads=sink_counts, result="SOFTWARE_COUNTER_BINDING_UNRESOLVED")}
     analysis = {"schema_version": 1, "capture_id": decoded["capture_id"], "capture_generation": generation,

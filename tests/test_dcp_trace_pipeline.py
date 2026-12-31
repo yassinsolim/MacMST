@@ -211,6 +211,14 @@ class SyntheticReplayTests(unittest.TestCase):
             self.assertEqual(replay.main([str(self.path), "--jsonl"]), 0)
         self.assertEqual([json.loads(line) for line in output.getvalue().splitlines()], synthetic.scenario_records("unknown_opcode"))
 
+    def test_null_opcode_option_filters_instead_of_selecting_everything(self):
+        self.write("one_service")
+        for option, count in ([], 1), (["--opcode", "null"], 0):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(replay.main([str(self.path), "--jsonl", *option]), 0)
+            self.assertEqual(len(output.getvalue().splitlines()), count)
+
     def test_synthetic_producer_refuses_to_overwrite(self):
         self.write("one_service")
         original = self.path.read_bytes()

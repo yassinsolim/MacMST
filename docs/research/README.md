@@ -11,7 +11,9 @@ Powered-Off Qualification** (2026-09-22).
 
 The published `main` includes work through M5P11. The annotated research
 checkpoint is `m5-aux-receiver-qualification-v1.2`, not a working MST driver
-or hardware-ready release. **458 tests in nine offline CTest groups pass**.
+or hardware-ready release. There are **480 tests in nine offline CTest groups**;
+458 passed at the M5P11 checkpoint. On Linux x86-64, 479 of the 480 pass: the
+retained M5P10 result pin does not match there, before or after the later changes.
 
 **AUX_FRONTEND_PROTOTYPE_STILL_BLOCKED** and **W1_CAPTURE_SYSTEM_NOT_READY**.
 No receiver, comparator, hardware threshold, construction schematic or BOM is

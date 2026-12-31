@@ -24,7 +24,7 @@ Powered-Off Qualification** (2026-09-22).
 | Receive frontend | Six concrete receiver profiles assessed. No candidate meets every loading, range, protection and powered-off requirement. **AUX_FRONTEND_PROTOTYPE_STILL_BLOCKED**. |
 | Electrical models | Conditional differential receiver models recover synthetic traffic. Typical-value capacitance and successful decoding are not hardware qualification. |
 | Capture system | **W1_CAPTURE_SYSTEM_NOT_READY**. Analogue hardware, actual acquisition backend and 180-second capture acceptance remain unqualified. |
-| Verification | **458 offline tests in nine CTest groups**, including exact M5P10 result regression and deterministic M5P11 evidence replay. |
+| Verification | **480 offline tests in nine CTest groups**, including exact M5P10 result regression and deterministic M5P11 evidence replay. On Linux x86-64 the M5P10 result pin does not match, with or without the latest changes; the other 479 pass there. |
 | Hardware state | **CURRENT_HUB_STATE_NOT_REQUIRED**. Current work needs no Mac display query, hub connection, hardware purchase or assembly. |
 
 The closest fully sourced buffered example uses OPA810IDR stages and downstream

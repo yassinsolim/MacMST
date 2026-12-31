@@ -170,6 +170,17 @@ def validate_review(review, records):
     return set(identifiers)
 
 
+def _find_candidate(gate, fields, eligible):
+    if gate == "D":
+        return next(([item] for item in eligible if len(item["source_space"]) > 1 and "UNKNOWN" not in item["source_space"] and
+                     item["provenance"].get("mapping_basis") == "explicit_contract"), None)
+    for index, (first, second) in enumerate(itertools.combinations(eligible, 2)):
+        schema.require(index < MAX_PAIR_COMPARISONS, "EVIDENCE_RESOURCE_LIMIT", "pair comparison budget exceeded; no gate decision emitted")
+        if _pair_qualifies(first, second, fields, gate):
+            return [first, second]
+    return None
+
+
 def evaluate(records, review=None):
     records = list(records)
     summary = trace.summarize(records, include_correlations=True)
@@ -180,21 +191,13 @@ def evaluate(records, review=None):
     gates = {}
     for gate, (assertion, fields) in GATES.items():
         eligible = [item for item in normalized if item["assertion"] == assertion and not item["uncertainty"]]
-        candidates = []
-        if gate == "D":
-            candidates = [[item] for item in eligible if len(item["source_space"]) > 1 and "UNKNOWN" not in item["source_space"] and
-                          item["provenance"].get("mapping_basis") == "explicit_contract"]
-        else:
-            for index, (first, second) in enumerate(itertools.combinations(eligible, 2)):
-                schema.require(index < MAX_PAIR_COMPARISONS, "EVIDENCE_RESOURCE_LIMIT", "pair comparison budget exceeded; no gate decision emitted")
-                if _pair_qualifies(first, second, fields, gate):
-                    candidates.append([first, second])
-                    break
-        if not candidates:
+        # A reviewed candidate decides the gate even when an earlier unreviewed one also qualifies.
+        reviewed = [item for item in eligible if item["claim_id"] in approved]
+        candidate = _find_candidate(gate, fields, reviewed) or _find_candidate(gate, fields, eligible)
+        if candidate is None:
             gates[gate] = {"status": "NOT_ESTABLISHED", "claim_ids": [],
                            "reason": "required independent same-owner facts are not established"}
             continue
-        candidate = candidates[0]
         identifiers = [item["claim_id"] for item in candidate]
         if summary["synthetic"]:
             status = "SYNTHETIC_GATE_TEST_PASS"

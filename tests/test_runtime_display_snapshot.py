@@ -246,6 +246,14 @@ class RuntimeParserTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     runtime.safe_output(path)
 
+    def test_malformed_snapshot_json_exits_with_a_status(self):
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stderr(io.StringIO()) as errors:
+            path = pathlib.Path(directory)
+            for name in ("snapshot", "registry-tree", "registry-properties", "system-profiler", "topology-summary", "manifest", "hashes"):
+                (path / (name + ".json")).write_bytes(b"[" * 200000)
+            self.assertEqual(runtime.main(["diff", str(path), str(path)]), 2)
+        self.assertEqual(json.loads(errors.getvalue())["error_type"], "RecursionError")
+
     def test_boot_metadata_has_units_and_no_unrelated_text(self):
         result = runtime.boot_value(b'{ sec = 1000, usec = 250 } Wed Sep 16 00:00:00 2026\n')
         self.assertEqual(result, {"seconds_since_unix_epoch": 1000, "microseconds": 250})

@@ -257,7 +257,7 @@ class RetainedRegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             result = receiver.verify_m5p10_replay(pathlib.Path(temporary).resolve() / "replay")
         self.assertEqual(result["result_files_identical"], 68)
-        self.assertTrue(result["manifest_identical_except_model_source_hash"])
+        self.assertTrue(result["manifest_identical_except_recorded_source_hashes"])
 
 
 if __name__ == "__main__":

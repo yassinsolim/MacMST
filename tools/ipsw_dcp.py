@@ -8,7 +8,9 @@ import plistlib
 import re
 import urllib.parse
 import urllib.request
+import xml.parsers.expat
 import zipfile
+import zlib
 
 
 PRODUCT = "Mac17,2"
@@ -350,7 +352,8 @@ def main():
         report["result"] = "IDENTIFIED_DCP_AND_DEVICETREE_EXTRACTED" if args.manifest_directory else "EXACT_BUILD_MANIFEST_EXTRACTED_MAPPING_NOT_YET_SELECTED"
         if args.comparison_m4:
             report["result"] = "IDENTIFIED_M4_COMPARISON_DCP_EXTRACTED"
-    except (ValueError, OSError, KeyError, zipfile.BadZipFile) as error:
+    except (ValueError, OSError, KeyError, TypeError, AttributeError, zipfile.BadZipFile, zlib.error,
+            xml.parsers.expat.ExpatError) as error:
         report["errors"].append(str(error))
         report["result"] = "M5_DCP_FIRMWARE_PATH_UNRESOLVED"
     finally:
